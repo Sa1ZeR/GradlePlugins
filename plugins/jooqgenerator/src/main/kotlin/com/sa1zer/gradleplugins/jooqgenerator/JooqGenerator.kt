@@ -22,6 +22,7 @@ import kotlin.io.path.absolutePathString
 import kotlin.io.path.exists
 
 class JooqGenerator(
+    val postgresImage: String,
     val changeLogPath: String,
     val inputSchema: String,
     val outputSchema: String,
@@ -30,14 +31,12 @@ class JooqGenerator(
 ) {
 
     fun run() {
-        val postgreSQLContainer = createContainer(outputSchema)
+        val postgreSQLContainer = createContainer()
         postgreSQLContainer.start()
 
         try {
             applyMigrations(changeLogPath, postgreSQLContainer)
             generateModels(postgreSQLContainer, inputSchema, outputSchema, modelsPackage, outputDir)
-        } catch (e: Exception) {
-            throw e
         } finally {
             postgreSQLContainer.stop()
         }
@@ -51,8 +50,6 @@ class JooqGenerator(
         outputDir: Path
     ) {
         Files.createDirectories(outputDir)
-
-        print("JOOQ OUTPUT PATH = ${outputDir.absolutePathString()}")
 
         val config = Configuration()
             .withJdbc(
@@ -87,7 +84,7 @@ class JooqGenerator(
         GenerationTool.generate(config)
     }
 
-    private fun createContainer(schema: String): PostgreSQLContainer<*> {
+    private fun createContainer(): PostgreSQLContainer<*> {
         runCatching {
             Class.forName("org.postgresql.Driver")
         }.getOrElse {
@@ -95,13 +92,11 @@ class JooqGenerator(
         }
 
 
-        return PostgreSQLContainer("postgres:17-alpine")
+        return PostgreSQLContainer(postgresImage)
             .apply {
                 withDatabaseName("jooq_db")
                 withUsername("jooq_user")
                 withPassword("jooq_password")
-                withEnv("TESTCONTAINERS_RYUK_DISABLED", "true")
-                withEnv("default_schema", schema)
             }
     }
 
@@ -127,6 +122,6 @@ class JooqGenerator(
             db
         )
 
-        liquibase.update(Contexts())
+        liquibase.use { it.update(Contexts("!test")) }
     }
 }

@@ -5,38 +5,39 @@ import com.sa1zer.gradleplugins.jooqgenerator.JooqConstant.JOOQ_PLUGIN_NAME
 import com.sa1zer.gradleplugins.jooqgenerator.JooqConstant.JOOQ_REGENERATE_TASK_NAME
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.tasks.Delete
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.SourceSetContainer
 
 class JooqGeneratorPlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val extension = project.extensions.create(JOOQ_PLUGIN_NAME, JooqGeneratorExtension::class.java)
-        val outputDir = project.layout.buildDirectory.get().asFile.toPath().resolve("generated-src/jooq/main")
-
-        println("JOOQ GENERATOR DEBUG: output dir = ${outputDir.toAbsolutePath()}")
-
-        project.afterEvaluate {
-            val generateTask = project.tasks.register(JOOQ_GENERATE_TASK_NAME, GenerateModelsTask::class.java) {
-                it.group = JOOQ_PLUGIN_NAME
-                it.changeLogPath.set(extension.changeLogPath)
-                it.inputSchema.set(extension.inputSchema)
-                it.outputSchema.set(extension.outputSchema)
-                it.modelsPackage.set(extension.modelsPackage)
-                it.outputDir.set(outputDir)
-            }
-
-            project.tasks.register(JOOQ_REGENERATE_TASK_NAME, RegenerateModelsTask::class.java) {
-                it.group = JOOQ_PLUGIN_NAME
-                it.changeLogPath.set(extension.changeLogPath)
-                it.inputSchema.set(extension.inputSchema)
-                it.outputSchema.set(extension.outputSchema)
-                it.modelsPackage.set(extension.modelsPackage)
-                it.outputDir.set(outputDir)
-            }
-
-            project.extensions.getByType(SourceSetContainer::class.java).named("main") { it.java.srcDir(outputDir.toFile()) }
-
-            project.tasks.matching { it.name == "compileKotlin" || it.name == "compileJava" }
-                .configureEach { it.dependsOn(generateTask) }
+        val changelog = project.layout.projectDirectory.file(project.provider { extension.changeLogPath })
+        val output = project.layout.buildDirectory.dir("generated-src/jooq/main")
+        val generate = project.tasks.register(JOOQ_GENERATE_TASK_NAME, GenerateModelsTask::class.java) {
+            it.group = JOOQ_PLUGIN_NAME
+            it.postgresImage.set(project.provider { extension.postgresImage })
+            it.changeLogPath.set(changelog)
+            it.inputSchema.set(project.provider { extension.inputSchema })
+            it.outputSchema.set(project.provider { extension.outputSchema })
+            it.modelsPackage.set(project.provider { extension.modelsPackage })
+            it.outputDir.set(output)
+            // Include nested Liquibase migrations in the up-to-date check.
+            it.inputs.dir(changelog.map { file -> file.asFile.parentFile })
+                .withPathSensitivity(PathSensitivity.RELATIVE)
         }
+        project.tasks.register(JOOQ_REGENERATE_TASK_NAME, Delete::class.java) {
+            it.group = JOOQ_PLUGIN_NAME
+            it.delete(output)
+            it.finalizedBy(generate)
+        }
+        project.pluginManager.withPlugin("java") {
+            project.extensions.getByType(SourceSetContainer::class.java).named("main") {
+                it.java.srcDir(generate.flatMap { task -> task.outputDir })
+            }
+        }
+        project.tasks.matching {
+            it.name in setOf("compileKotlin", "compileJava") || it.name.startsWith("kapt")
+        }.configureEach { it.dependsOn(generate) }
     }
 }

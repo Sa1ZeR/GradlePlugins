@@ -4,8 +4,9 @@ plugins {
     id("maven-publish")
 }
 
-group = "com.sa1zer.gradleplugins"
-version = "1.0.0"
+val jitpackVersion = providers.gradleProperty("jitpackVersion")
+group = if (jitpackVersion.isPresent) "com.github.Sa1ZeR.GradlePlugins" else "com.sa1zer.gradleplugins"
+version = jitpackVersion.getOrElse("1.1.0")
 
 repositories {
     mavenCentral()
@@ -42,8 +43,7 @@ tasks.test {
 
 publishing {
     publications {
-        create<MavenPublication>("mavenKotlin") {
-            from(components["kotlin"])
+        withType<MavenPublication>().configureEach {
             pom {
                 name.set("GradlePlugins")
                 description.set("Jooq models generator")
